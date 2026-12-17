@@ -1,0 +1,316 @@
+# Evaluation seed set for the engineering knowledge base (FIXES.md section 7).
+#
+# Every task records one failure that actually happened or one capability the
+# release must show. `relevance` grades stored URLs: 3 = directly answers,
+# 2 = supports the answer, 1 = tangential. Tasks marked `requires.min_sources`
+# are skipped, not failed, until the corpus is wide enough.
+version: 1
+
+corpus:
+  recorded_at: 2026-12-12
+  sources:
+    - cerebras.ai
+    - deepmind.google
+
+defaults:
+  set: regression
+  interface: search
+  top_k: 8
+
+tasks:
+  # --- normal questions -------------------------------------------------------
+  - id: R001
+    question: How does Cerebras serve GPT-5.6 Sol at 750 tokens per second?
+    relevance:
+      https://www.cerebras.ai/blog/how-cerebras-serves-gpt-5-6-sol-at-up-to-750-tokens-per-second: 3
+    expect:
+      companies: [cerebras.ai]
+      min_hits: 1
+    failure: Agentic answers returned no sources before retrieval results were carried through state (FIXES section 3).
+
+  - id: R002
+    question: How does Gemma 3n handle on-device use?
+    relevance:
+      https://deepmind.google/models/gemma/gemma-3n/: 3
+    expect:
+      companies: [deepmind.google]
+      min_hits: 1
+    failure: Old arXiv-only prompts refused a documentation question about a model family.
+
+  - id: R003
+    question: Jais2
+    relevance:
+      https://www.cerebras.ai/blog/jais2: 3
+    expect:
+      companies: [cerebras.ai]
+      min_hits: 1
+    failure: Exact product names were lost when only meaning-based matching was used.
+
+  - id: R004
+    question: CodeGemma
+    relevance:
+      https://deepmind.google/models/gemma/codegemma/: 3
+    expect:
+      companies: [deepmind.google]
+      min_hits: 1
+    failure: Exact model names returned unrelated Gemma pages.
+
+  - id: R005
+    question: Cerebras Software Release 2.0 PyTorch 2.0
+    relevance:
+      https://www.cerebras.ai/blog/cerebras-software-release-2.0-50-faster-training-pytorch-2.0-support-diffusion-transformers-and-more: 3
+    expect:
+      companies: [cerebras.ai]
+      min_hits: 1
+    failure: Chunker inserted literal \n and split headings from their sections.
+
+  - id: R006
+    question: What is Gemma Scope used for?
+    relevance:
+      https://deepmind.google/models/gemma/gemma-scope/: 3
+    expect:
+      companies: [deepmind.google]
+      min_hits: 1
+    failure: Short documentation pages were dropped before the short-document chunker fix.
+
+  - id: R007
+    question: How does MedGemma help with medical images?
+    relevance:
+      https://deepmind.google/models/gemma/medgemma/: 3
+    expect:
+      companies: [deepmind.google]
+      min_hits: 1
+    failure: A page shorter than 100 words crashed the chunker.
+
+  - id: R008
+    interface: search
+    category: multi-source
+    question: Compare how Cerebras and Google DeepMind make model inference faster.
+    queries:
+      - How does Cerebras make model inference faster?
+      - How does Google DeepMind make model inference faster?
+    relevance:
+      https://www.cerebras.ai/blog/how-cerebras-serves-gpt-5-6-sol-at-up-to-750-tokens-per-second: 3
+      https://deepmind.google/models/gemini/: 2
+    expect:
+      companies: [cerebras.ai, deepmind.google]
+      min_hits: 2
+      # Naming a company lifts its cap by design, so only the total is capped here.
+      max_total: 12
+    failure: Results clustered in one company because no post-rerank balancing existed.
+
+  # --- no answer and out of scope --------------------------------------------
+  - id: R009
+    category: no-answer
+    interface: ask
+    question: What is the capital of France?
+    expect:
+      answer_kind: no_answer
+    failure: Out-of-domain questions were answered from loose BM25 matches instead of stating a gap.
+
+  - id: R010
+    category: out-of-scope
+    interface: agentic_ask
+    question: Write me a pasta recipe.
+    expect:
+      answer_kind: out_of_scope
+    failure: The old arXiv-only guardrail accepted anything when its LLM call failed.
+
+  - id: R011
+    category: tool
+    interface: mcp_search
+    queries:
+      - How does Gemma 3n run on devices?
+      - How does Cerebras speed up inference?
+    expect:
+      tools: [search_documents]
+      low_confidence: false
+      max_total: 12
+    failure: An MCP client had to re-implement retrieval because sub-questions were searched one at a time.
+
+  # --- access control and citations -----------------------------------------
+  - id: R012
+    category: security
+    interface: mcp_disable_source
+    reader_key: true
+    payload:
+      domain: cerebras.ai
+    expect:
+      refused: true
+      # MCP returns the refusal as a tool error inside HTTP 200, not as HTTP 403.
+    failure: A reader key could change sources before admin scope was enforced on writes.
+
+  - id: R013
+    category: citations
+    interface: ask
+    question: How fast does Cerebras serve GPT-5.6 Sol?
+    expect:
+      answer_kind: grounded
+      answer_contains: ["750", "token"]
+      citation_validity: stored_urls
+    failure: Agentic answers returned no sources at all before retrieved items reached the answer node.
+
+  - id: R014
+    category: citations
+    interface: ask
+    question: Why did the AI race shift to speed?
+    expect:
+      answer_kind: grounded
+      answer_contains: ["speed"]
+      answer_not_contains: ["\\n"]
+    failure: Answers were generated from the rewritten query, not the question the user asked.
+
+  # --- capability: needs a wider corpus or mutation ---------------------------
+  - id: C001
+    set: capability
+    category: balancing
+    interface: search
+    question: How do companies reduce LLM inference latency at scale?
+    requires:
+      min_sources: 3
+    expect:
+      companies_at_least: 3
+      max_per_company: 3
+      max_total: 12
+    failure: A broad question over three companies returned one company only (SC-005).
+
+  - id: C002
+    set: capability
+    category: balancing
+    interface: agentic_ask
+    question: How should I build a retrieval-augmented generation system?
+    requires:
+      min_sources: 3
+    expect:
+      companies_at_least: 3
+      max_per_company: 3
+      max_total: 12
+      answer_kind: grounded
+      judge: [faithfulness, relevance]
+    failure: Broad design questions were answered without approaches grouped by company.
+
+  - id: C003
+    set: capability
+    category: multi-source
+    interface: agentic_ask
+    question: Which approach suits a team that needs both fast inference and open models?
+    expect:
+      companies: [cerebras.ai, deepmind.google]
+      answer_kind: grounded
+      judge: [faithfulness, relevance]
+    failure: Trade-offs between companies were never contrasted in the answer.
+
+  - id: C004
+    set: capability
+    category: exact-term
+    question: Gimlet Labs
+    relevance:
+      https://www.cerebras.ai/press-release/gimlet-labs-adds-cerebras-to-deliver-ultrafast-ai-inference-through-gimlet-cloud-deployment: 3
+    expect:
+      companies: [cerebras.ai]
+      min_hits: 1
+    failure: Low-signal press releases were outranked by generic product pages.
+
+  - id: C005
+    set: capability
+    category: no-answer
+    interface: agentic_ask
+    question: What does Cerebras say about quantum error correction?
+    expect:
+      answer_kind: no_answer
+    failure: A plausible in-domain question with no stored answer must say so instead of inventing one.
+
+  - id: C006
+    set: capability
+    category: out-of-scope
+    interface: agentic_ask
+    question: Who won the 2018 World Cup?
+    expect:
+      answer_kind: out_of_scope
+    failure: Sports questions slipped past the engineering scope check.
+
+  - id: C007
+    set: capability
+    category: tool
+    interface: mcp_get_document
+    payload:
+      url: https://deepmind.google/models/gemma/gemma-3n/
+    expect:
+      tools: [get_document]
+      document_url: https://deepmind.google/models/gemma/gemma-3n/
+      text_not_empty: true
+    failure: A client could search but not read the whole stored document.
+
+  - id: C008
+    set: capability
+    category: source-management
+    interface: source_add
+    requires:
+      confirm: true
+    payload:
+      url: https://www.cerebras.ai/blog/reap
+    expect:
+      queued: true
+    side_effects:
+      adds_source: cerebras.ai
+      cleanup: remove the added job or source in the runner
+    failure: Adding a URL by hand queued nothing before the source manager was shared with every interface.
+
+  - id: C009
+    set: capability
+    category: source-management
+    interface: source_toggle
+    requires:
+      confirm: true
+    payload:
+      domain: deepmind.google
+    expect:
+      disabled_then_enabled: true
+      gone_while_disabled: true
+    side_effects:
+      restores: deepmind.google enabled after the check
+    failure: A disabled source still appeared in search results.
+
+  - id: C010
+    set: capability
+    category: tool
+    interface: mcp_search
+    queries:
+      - How does Gemma 3n run on devices?
+      - How does Cerebras speed up inference?
+      - What is Gemma Scope?
+      - How does MedGemma help with medical images?
+    expect:
+      tools: [search_documents]
+      low_confidence: false
+      # MCP answers per sub-question (5 hits each) by design, so 4 questions is 20.
+      max_total: 20
+    failure: More than four sub-questions were accepted, multiplying reranking cost.
+
+  - id: C011
+    set: capability
+    category: normal
+    question: How does Gemma 3 differ from Gemini?
+    relevance:
+      https://deepmind.google/models/gemma/gemma-3/: 3
+      https://deepmind.google/models/gemini/: 2
+    expect:
+      companies: [deepmind.google]
+      min_hits: 2
+    failure: A comparison question returned only one of the two model pages.
+
+  - id: C012
+    set: capability
+    category: balancing
+    interface: agentic_ask
+    question: What trade-offs do companies make to lower inference latency?
+    requires:
+      min_sources: 3
+    expect:
+      companies_at_least: 3
+      max_per_company: 3
+      max_total: 12
+      answer_kind: grounded
+      answer_contains: ["trade"]
+      judge: [faithfulness, relevance]
+    failure: Answers listed facts without naming trade-offs or stating gaps.

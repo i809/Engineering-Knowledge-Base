@@ -1,0 +1,167 @@
+services:
+  # API service
+  api:
+    build: .
+    container_name: rag-api
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    env_file:
+      - .env
+    environment:
+      # Container-specific overrides
+      - POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/rag_db
+      - REDIS__HOST=redis
+    networks:
+      - rag-network
+
+  # Telegram bot and ingestion worker. Its own process so API restarts never
+  # interrupt polling; a clean exit when TELEGRAM__ENABLED=false stays stopped.
+  telegram:
+    build: .
+    container_name: rag-telegram
+    command: ["python", "-m", "src.services.telegram.run"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/rag_db
+      - REDIS__HOST=redis
+    # on-failure, not unless-stopped: with TELEGRAM__ENABLED=false the bot exits 0
+    # on purpose and must stay stopped instead of restarting in a loop.
+    restart: on-failure
+    networks:
+      - rag-network
+
+  # MCP server. Its own process because Streamable HTTP sessions are stateful
+  # and the API runs several workers. Clients send a reader/admin bearer key.
+  mcp:
+    build: .
+    container_name: rag-mcp
+    command: ["python", "-m", "src.services.mcp.server"]
+    ports:
+      - "8765:8765"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8765/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/rag_db
+      - MCP__HOST=0.0.0.0
+      - MCP__PUBLIC_URL=http://127.0.0.1:8765/mcp
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: rag-redis
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+  airflow:
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    container_name: rag-airflow
+    # user: "50000:0"  # Uncomment for WSL/Ubuntu, comment out for Mac
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # Airflow-specific environment setup
+      - AIRFLOW_HOME=/opt/airflow
+      - PYTHONPATH=/opt/airflow/src
+      # Container hostnames for Airflow
+      - POSTGRES_DATABASE_URL=postgresql+psycopg2://rag_user:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/rag_db
+      # Derived, not read from .env: rotating POSTGRES_PASSWORD must not leave
+      # Airflow's metadata DB on the old password. Airflow gets its own database
+      # because it shares the `alembic_version` table name with the app.
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://rag_user:${POSTGRES_PASSWORD:-rag_password}@postgres:5432/airflow_db
+      - AIRFLOW__WEBSERVER__EXPOSE_CONFIG=false
+      - REDIS__HOST=redis
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - airflow_logs:/opt/airflow/logs
+      - ./airflow/plugins:/opt/airflow/plugins
+      - ./src:/opt/airflow/src
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Command handled by entrypoint.sh
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    networks:
+      - rag-network
+
+
+  postgres:
+    # ParadeDB = PostgreSQL 18 + pgvector + pg_search (BM25). Pinned: do not use :latest.
+    image: paradedb/paradedb:0.27.1-pg18
+    container_name: rag-postgres
+    environment:
+      - POSTGRES_DB=rag_db
+      - POSTGRES_USER=rag_user
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-rag_password}
+      - POSTGRES_HOST_AUTH_METHOD=password
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/<version>, so the
+      # volume mounts the parent directory rather than /var/lib/postgresql/data.
+      - paradedb_data:/var/lib/postgresql
+      # Airflow's metadata database is separate from the app's schema.
+      - ./airflow/init-db.sql:/docker-entrypoint-initdb.d/10-airflow-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag_user -d rag_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+
+volumes:
+  paradedb_data:
+  airflow_logs:
+  redis_data:
+
+networks:
+  rag-network:
+    driver: bridge

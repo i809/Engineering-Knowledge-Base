@@ -1,0 +1,8 @@
+# Dependencies of the knowledge-base code (src/), installed in a separate virtualenv
+# because Airflow 2.10.3's constraints pin SQLAlchemy 1.4 and src/ needs SQLAlchemy 2.
+sqlalchemy>=2.0
+psycopg2-binary>=2.9
+pgvector>=0.2.0
+pydantic>=2,<3
+pydantic-settings>=2.8.1
+httpx>=0.27

@@ -1,0 +1,5 @@
+# Dependencies of the Airflow environment itself (kept minimal: Airflow pins its own
+# versions; the knowledge-base code runs in /opt/knowledge-venv, see Dockerfile).
+httpx>=0.27.0
+python-dateutil>=2.8.0
+psycopg2-binary>=2.9.0
